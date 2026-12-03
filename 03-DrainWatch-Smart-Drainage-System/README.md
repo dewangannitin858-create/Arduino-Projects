@@ -1,6 +1,6 @@
 # DrainWatch – Smart Drainage Blockage & Water-Level Alert System
 
-![DrainWatch System Diagram](./drainwatch-diagram.png)
+> **Assembly & Circuit Diagram:** Complete hardware setup aur wiring diagram dekhne ke liye is folder me maujood [`drainage project.webp`](./drainage%20project.webp) file par click karein.
 
 ## Overview
 **DrainWatch** is an Arduino Uno-based smart drainage monitoring prototype that continuously measures water levels in a drainage channel using a waterproof ultrasonic sensor, detects abnormal water rise caused by blockages, and triggers real-time LCD, LED, and buzzer alerts.
