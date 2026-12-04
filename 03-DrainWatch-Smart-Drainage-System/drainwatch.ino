@@ -1,54 +1,121 @@
 /*
- * DrainWatch - FINAL 5-Second Auto-Check Code
- * Sensor Height = 27.0 cm | Container = 13.0 cm | Pipe = 4.0 cm
+ * DrainWatch - Customized 3-Level Alert System
+ * Level 1 (NORMAL)     : Green + White LEDs ON (Steady)
+ * Level 2 (WARNING)    : Yellow LEDs ON (Steady) + Short Warning Beep
+ * Level 3 (HIGH ALERT) : Blue + ALL LEDs Blinking + Alarm Beep
  *
- * Pinout:
- *   LCD    : RS=D2, E=D3, D4=D4, D5=D5, D6=D6, D7=D7
- *   Sensor : TRIG=D8, ECHO=D9
- *   Buzzer : D10
- *   LEDs   : Green=D11, White=D12, Yellow=A2, Blue=A3
+ * Wiring (Current Clean Circuit):
+ *   16x2 LCD (4-bit) : RS=D2, E=D3, D4=D4, D5=D5, D6=D6, D7=D7
+ *   Ultrasonic Sensor: TRIG=D8, ECHO=D9
+ *   5V Active Buzzer : D10
+ *   LED Pairs        : Green=D11, White=D12, Yellow=A2, Blue=A3
  */
 
 #include <LiquidCrystal.h>
 
+// 16x2 LCD Pins (RS, E, D4, D5, D6, D7)
 LiquidCrystal lcd(2, 3, 4, 5, 6, 7);
 
-// --- PINS ---
+// Sensor & Buzzer Pins
 const int TRIG_PIN   = 8;
 const int ECHO_PIN   = 9;
 const int BUZZER_PIN = 10;
 
-const int LED_GREEN  = 11; // 2 Green LEDs
-const int LED_WHITE  = 12; // 2 White LEDs
-const int LED_YELLOW = A2; // 2 Yellow LEDs
-const int LED_BLUE   = A3; // 2 Blue LEDs
+// 4 Color LED Group Pins
+const int GREEN_LED  = 11;
+const int WHITE_LED  = 12;
+const int YELLOW_LED = A2;
+const int BLUE_LED   = A3;
 
-// --- PHYSICAL SETTINGS (cm) ---
-const float EMPTY_DIST_CM    = 27.0; // Base to sensor height
-const float CONTAINER_HEIGHT = 13.0; // Container total height
+// --- CUSTOMIZATION SETTINGS ---
+const float EMPTY_DIST_CM      = 27.0; // Sensor height from base (change to 26.5 or 35.0 if adjusted)
+const float CALIBRATION_OFFSET = 0.0;  // Fine-tune if needed (+ or - cm)
 
-// --- 4-STAGE THRESHOLDS (cm from base) ---
-const float GREEN_MAX  = 5.5; // 0.0 - 5.5 cm -> NORMAL (2 Green LEDs)
-const float WHITE_MAX  = 6.5; // 5.6 - 6.5 cm -> CAUTION +1 cm (2 White LEDs)
-const float YELLOW_MAX = 7.5; // 6.6 - 7.5 cm -> WARNING +2 cm (2 Yellow LEDs)
-                              // > 7.5 cm     -> ALERT! BLOCKAGE (All 8 LEDs)
+// 3-Level Water Depth Thresholds (cm)
+const float NORMAL_MAX  = 5.0;  // 0.0 to 5.0 cm  -> LEVEL 1: NORMAL (Green + White)
+const float WARNING_MAX = 6.7;  // 5.1 to 6.7 cm  -> LEVEL 2: WARNING (Yellow)
+                                // Above 6.7 cm   -> LEVEL 3: HIGH ALERT (Blue + All Blinking)
 
+// Timing Settings (milliseconds)
+const unsigned long CHECK_INTERVAL = 2000; // Check water level every 2 seconds (change to 5000 for 5s)
+const unsigned long BLINK_INTERVAL = 180;  // Fast blink speed for High Alert (lower = faster)
+const bool BEEP_ON_WARNING         = true; // Set to false if you want Warning mode silent
+
+// State Variables
+int currentLevel = 0; // 0=Error, 1=Normal, 2=Warning, 3=High Alert
+bool blinkState = false;
+unsigned long lastCheckTime = 0;
+unsigned long lastBlinkTime = 0;
 unsigned long checkCount = 0;
 
+// Helper Functions for LEDs
 void setAllLeds(bool state) {
-  digitalWrite(LED_GREEN,  state);
-  digitalWrite(LED_WHITE,  state);
-  digitalWrite(LED_YELLOW, state);
-  digitalWrite(LED_BLUE,   state);
+  digitalWrite(GREEN_LED,  state ? HIGH : LOW);
+  digitalWrite(WHITE_LED,  state ? HIGH : LOW);
+  digitalWrite(YELLOW_LED, state ? HIGH : LOW);
+  digitalWrite(BLUE_LED,   state ? HIGH : LOW);
 }
 
-void playBeeps(int count, int onMs, int offMs) {
-  for (int i = 0; i < count; i++) {
-    digitalWrite(BUZZER_PIN, HIGH);
-    delay(onMs);
-    digitalWrite(BUZZER_PIN, LOW);
-    if (i < count - 1) delay(offMs);
+void setLevel1Normal() {
+  digitalWrite(GREEN_LED,  HIGH);
+  digitalWrite(WHITE_LED,  HIGH);
+  digitalWrite(YELLOW_LED, LOW);
+  digitalWrite(BLUE_LED,   LOW);
+  digitalWrite(BUZZER_PIN, LOW);
+}
+
+void setLevel2Warning() {
+  digitalWrite(GREEN_LED,  LOW);
+  digitalWrite(WHITE_LED,  LOW);
+  digitalWrite(YELLOW_LED, HIGH);
+  digitalWrite(BLUE_LED,   LOW);
+  digitalWrite(BUZZER_PIN, LOW);
+}
+
+// Single Ultrasonic Reading (cm)
+float readSingleDistance() {
+  digitalWrite(TRIG_PIN, LOW);
+  delayMicroseconds(5);
+  digitalWrite(TRIG_PIN, HIGH);
+  delayMicroseconds(15); // Optimal trigger pulse for JSN-SR04T
+  digitalWrite(TRIG_PIN, LOW);
+
+  long duration = pulseIn(ECHO_PIN, HIGH, 30000); // 30ms timeout
+  if (duration == 0) return -1.0;
+
+  float dist = (duration * 0.0346) / 2.0; // Speed of sound ~25°C
+  if (dist < 5.0 || dist > 400.0) return -1.0; // Reject electrical noise
+  return dist;
+}
+
+// 3-Sample Median Filter with 80ms Echo Settle Pause
+float getFilteredDistance() {
+  float readings[3];
+  int validCount = 0;
+
+  for (int i = 0; i < 3; i++) {
+    float d = readSingleDistance();
+    if (d > 0) {
+      readings[validCount++] = d;
+    }
+    delay(80); // Prevents JSN-SR04T false ringing echoes
   }
+
+  if (validCount == 0) return -1.0;
+  if (validCount == 1) return readings[0];
+  if (validCount == 2) return (readings[0] + readings[1]) / 2.0;
+
+  // Sort 3 readings and return the middle (median) value
+  for (int i = 0; i < 2; i++) {
+    for (int j = i + 1; j < 3; j++) {
+      if (readings[j] < readings[i]) {
+        float temp = readings[i];
+        readings[i] = readings[j];
+        readings[j] = temp;
+      }
+    }
+  }
+  return readings[1];
 }
 
 void setup() {
@@ -57,160 +124,115 @@ void setup() {
   pinMode(TRIG_PIN, OUTPUT);
   pinMode(ECHO_PIN, INPUT);
   pinMode(BUZZER_PIN, OUTPUT);
-  pinMode(LED_GREEN, OUTPUT);
-  pinMode(LED_WHITE, OUTPUT);
-  pinMode(LED_YELLOW, OUTPUT);
-  pinMode(LED_BLUE, OUTPUT);
 
-  setAllLeds(LOW);
-  digitalWrite(BUZZER_PIN, LOW);
+  pinMode(GREEN_LED, OUTPUT);
+  pinMode(WHITE_LED, OUTPUT);
+  pinMode(YELLOW_LED, OUTPUT);
+  pinMode(BLUE_LED, OUTPUT);
 
-  delay(400);
+  // Welcome Screen + Welcome Beep + Quick LED Check
   lcd.begin(16, 2);
-
-  // Welcome Screen + Welcome Beep
-  lcd.clear();
   lcd.setCursor(0, 0);
   lcd.print("   WELCOME TO   ");
   lcd.setCursor(0, 1);
-  lcd.print("  DRAINWATCH!   ");
+  lcd.print(" DRAINWATCH 3-L ");
 
-  Serial.println("================================================");
-  Serial.println("   DRAINWATCH STARTED (Checking every 5 sec)    ");
-  Serial.println("================================================");
+  setAllLeds(true);
+  digitalWrite(BUZZER_PIN, HIGH);
+  delay(200);
+  digitalWrite(BUZZER_PIN, LOW);
+  delay(1200);
 
-  playBeeps(2, 80, 80);
-  setAllLeds(HIGH);
-  delay(300);
-  setAllLeds(LOW);
-  delay(700);
+  setAllLeds(false);
   lcd.clear();
-}
 
-// Single ultrasonic reading (cm)
-float readSingleDistance() {
-  digitalWrite(TRIG_PIN, LOW);
-  delayMicroseconds(5);
-  digitalWrite(TRIG_PIN, HIGH);
-  delayMicroseconds(20);
-  digitalWrite(TRIG_PIN, LOW);
-
-  unsigned long duration = pulseIn(ECHO_PIN, HIGH, 35000UL); // 35ms timeout
-  if (duration == 0) return -1.0;
-
-  return (duration * 0.0343) / 2.0;
-}
-
-// 5-sample median with 100ms settle delay (prevents JSN-SR04T false short echoes)
-float getStableDistance() {
-  float samples[5];
-  int validCount = 0;
-
-  for (int i = 0; i < 5; i++) {
-    float d = readSingleDistance();
-    if (d >= 5.0 && d <= 400.0) {
-      samples[validCount++] = d;
-    }
-    delay(100); // 100ms rest so transducer stops ringing before next ping
-  }
-
-  if (validCount == 0) return -1.0;
-
-  // Sort valid samples ascending
-  for (int i = 0; i < validCount - 1; i++) {
-    for (int j = i + 1; j < validCount; j++) {
-      if (samples[j] < samples[i]) {
-        float temp = samples[i];
-        samples[i] = samples[j];
-        samples[j] = temp;
-      }
-    }
-  }
-
-  return samples[validCount / 2]; // Return median
+  Serial.println("=== DrainWatch 3-Level System Started ===");
+  // Force an immediate first reading in loop()
+  lastCheckTime = millis() - CHECK_INTERVAL;
 }
 
 void loop() {
-  unsigned long cycleStart = millis();
-  checkCount++;
+  unsigned long now = millis();
 
-  float dist = getStableDistance();
+  // 1. Periodic Water-Level Check
+  if (now - lastCheckTime >= CHECK_INTERVAL) {
+    lastCheckTime = now;
+    checkCount++;
 
-  Serial.print("[Check #");
-  Serial.print(checkCount);
-  Serial.print("] ");
+    // Pause buzzer briefly while pinging to keep power rail clean
+    digitalWrite(BUZZER_PIN, LOW);
 
-  // 1) If sensor gives no echo
-  if (dist < 0) {
-    lcd.setCursor(0, 0);
-    lcd.print("Sensor Error!   ");
-    lcd.setCursor(0, 1);
-    lcd.print("Check Probe/Pin ");
+    float dist = getFilteredDistance();
 
-    Serial.println("ERROR: No echo (Check white plug & D8/D9)");
-    Serial.flush();
+    if (dist < 0) {
+      currentLevel = 0;
+      setAllLeds(false);
+      digitalWrite(BUZZER_PIN, LOW);
 
-    setAllLeds(LOW);
-    playBeeps(1, 50, 0);
-  }
-  else {
-    // 2) Calculate live water level from base
-    float waterLevel = EMPTY_DIST_CM - dist;
+      lcd.setCursor(0, 0);
+      lcd.print("Sensor Error!   ");
+      lcd.setCursor(0, 1);
+      lcd.print("Check Wiring/Pin");
+
+      Serial.print("[Check #");
+      Serial.print(checkCount);
+      Serial.println("] ERROR: No valid echo received");
+      return;
+    }
+
+    float correctedDist = dist + CALIBRATION_OFFSET;
+    float waterLevel = EMPTY_DIST_CM - correctedDist;
     if (waterLevel < 0.0) waterLevel = 0.0;
-    if (waterLevel > CONTAINER_HEIGHT) waterLevel = CONTAINER_HEIGHT;
 
-    Serial.print("Sensor Dist: ");
-    Serial.print(dist, 1);
-    Serial.print(" cm | Water: ");
-    Serial.print(waterLevel, 1);
-    Serial.print(" cm | Status: ");
-
-    // LCD Line 1: Live water depth
+    // Update LCD Line 1 (Live Water Depth)
     lcd.setCursor(0, 0);
     lcd.print("Level: ");
-    if (waterLevel < 10.0) lcd.print(" ");
     lcd.print(waterLevel, 1);
-    lcd.print(" cm  ");
+    lcd.print(" cm     ");
 
-    // LCD Line 2 + LEDs + Buzzer order
+    // Print Live Data to Serial Monitor
+    Serial.print("[Check #");
+    Serial.print(checkCount);
+    Serial.print("] Dist: ");
+    Serial.print(correctedDist, 1);
+    Serial.print(" cm | Water: ");
+    Serial.print(waterLevel, 1);
+    Serial.print(" cm | ");
+
+    // Determine 3 Alert Levels
     lcd.setCursor(0, 1);
-
-    if (waterLevel <= GREEN_MAX) {
-      Serial.println("NORMAL (GREEN)");
-      Serial.flush();
+    if (waterLevel <= NORMAL_MAX) {
+      currentLevel = 1;
+      setLevel1Normal();
       lcd.print("Status: NORMAL  ");
-      setAllLeds(LOW);
-      digitalWrite(LED_GREEN, HIGH);
-      playBeeps(1, 60, 0);          // 1 short beep
+      Serial.println("LEVEL 1: NORMAL (Green + White ON)");
     }
-    else if (waterLevel <= WHITE_MAX) {
-      Serial.println("CAUTION +1cm (WHITE)");
-      Serial.flush();
-      lcd.print("CAUTION: RISING ");
-      setAllLeds(LOW);
-      digitalWrite(LED_WHITE, HIGH);
-      playBeeps(2, 70, 70);         // 2 short beeps
-    }
-    else if (waterLevel <= YELLOW_MAX) {
-      Serial.println("WARNING +2cm (YELLOW)");
-      Serial.flush();
-      lcd.print("WARNING: HIGH!  ");
-      setAllLeds(LOW);
-      digitalWrite(LED_YELLOW, HIGH);
-      playBeeps(2, 110, 80);        // 2 medium beeps
+    else if (waterLevel <= WARNING_MAX) {
+      currentLevel = 2;
+      setLevel2Warning();
+      lcd.print("Status: WARNING!");
+      Serial.println("LEVEL 2: WARNING (Yellow ON)");
+
+      if (BEEP_ON_WARNING) {
+        digitalWrite(BUZZER_PIN, HIGH);
+        delay(90);
+        digitalWrite(BUZZER_PIN, LOW);
+      }
     }
     else {
-      Serial.println("ALERT! BLOCKAGE (ALL 8 LEDs)");
-      Serial.flush();
-      lcd.print("ALERT! BLOCKAGE ");
-      setAllLeds(HIGH);
-      playBeeps(3, 120, 80);        // 3 urgent beeps
+      currentLevel = 3;
+      lcd.print("!! HIGH ALERT !!");
+      Serial.println("LEVEL 3: HIGH ALERT (Blue + ALL BLINKING)");
     }
   }
 
-  // Wait the remaining time so every check happens exactly every 5 seconds
-  unsigned long elapsed = millis() - cycleStart;
-  if (elapsed < 5000UL) {
-    delay(5000UL - elapsed);
+  // 2. Continuous Non-Blocking Blinking for Level 3 (High Alert)
+  if (currentLevel == 3 && (now - lastBlinkTime >= BLINK_INTERVAL)) {
+    lastBlinkTime = now;
+    blinkState = !blinkState;
+
+    // Blink Blue + Green + White + Yellow together with Buzzer
+    setAllLeds(blinkState);
+    digitalWrite(BUZZER_PIN, blinkState ? HIGH : LOW);
   }
 }
