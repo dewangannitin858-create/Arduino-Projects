@@ -18,8 +18,10 @@ Arduino-Projects/
 ├── 02-4x4-Keypad-Interface/
 │   ├── 02-4x4-Keypad-Interface.ino
 │   └── README.md                  # Pin connections & library info
-├── 03-Next-Project-Name/
-│   └── ...
+├── 03-DrainWatch-Smart-Drainage-System/
+│   ├──608cef55-a9cd-45ea-987d-ff59c301f6c5.webp
+|   ├──drainwatch.ino
+|   └── README.md                  # Pin connections & library info
 └── README.md
 ```
 
@@ -33,6 +35,7 @@ Arduino-Projects/
 | :--- | :--- | :--- | :--- | :--- |
 | 01 | **IR Sensor Object Detection** | Arduino Uno, IR Obstacle Sensor, LED | None (Built-in) | [`01-IR-Sensor-Object-Detection`](./01-IR-Sensor-Object-Detection) |
 | 02 | **4x4 Matrix Keypad Interface** | Arduino Uno, 4x4 Membrane Keypad | `Keypad` | [`02-4x4-Keypad-Interface`](./02-4x4-Keypad-Interface) |
+| 03 | **DrainWatch – Smart Drainage Blockage & Water-Level Alert System** | Arduino Uno, Ultrasonic Sensor (HC-SR04/JSN-SR04T), 16×2 LCD (4-Bit), 8 LEDs, 5V Buzzer | `LiquidCrystal` (Built-in) | [`03-DrainWatch-Smart-Drainage-System`](./03-DrainWatch-Smart-Drainage-System) |
 
 ---
 
